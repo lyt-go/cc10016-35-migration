@@ -69,6 +69,25 @@ npm run dev
 | 数据分析 | `data_analysis` | 分析记录 | 分析主题、数据来源、分析方法 |
 | 年度总结 | `annual_summary` | 总结报告 | 报告年份、覆盖物种、主要发现 |
 
+## 设备身份归属切换（`app/identity/`）
+
+追踪设备与位置记录原先只靠「设备编号」关联，旧编号被不同物理设备重用时无法区分来源。
+设备身份域把关联迁移到**可兼容旧编码的设备身份**，并产出供信号检查消费的设备归属切换依据：
+
+- `models.py`：物理设备、旧号占用（半开区间 `[起, 止)`，必须带归属材料）、定位点、重采批次。
+- `registry.py`：设备建档、旧号占用登记（同一旧号区间重叠即拒绝，旧号重用前后的定位不合并）、
+  归属解析、读法模式（旧读法 `legacy` / 身份读法 `identity`）、切换依据 `switch_basis`。
+- `ingest.py`：定位上报接入。按**采集时间**（而非接收时间）判来源设备与部署期；同一实际采集
+  事件（`event_uid` 或采集指纹）并发/重发只落一个点；无法判明归属的旧点进 `MANUAL_REVIEW_QUEUE`
+  人工核查队列，不进任何设备重采；调查改写归属缺少材料一律拒绝。
+- `recollection.py`：按实际设备的重采批次，库管可查迟到点进入哪台设备的重采。
+- `migration.py`：存量 `location_record` 走同一接入规则迁移；回滚不删除任何定位点，
+  新号已接收的有效点（`protected_new_code_point`）及其设备建档保留，历史定位仍可按旧号+采集日期查回。
+
+接口前缀 `/api/identity`（占用登记、切换依据、定位接入、核查、重采批次、迁移/回滚），
+信号检查 `/api/cross/locations/from-device` 增加可选 `collected_at`，按切换依据解析实际设备。
+测试：`backend/tests/test_device_identity.py`（含 T01 九月/十月两次占用、回收补传重发、切回旧读法全链路）。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。

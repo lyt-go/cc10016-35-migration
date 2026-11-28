@@ -63,9 +63,9 @@ def link_species_from_rescue(rescue_id: int):
 
 
 @router.get("/locations/from-device")
-def check_locations_by_device(device_code: str):
-    """根据设备信号状态标注异常位置数据。"""
-    result = check_device_signal_for_locations(device_code)
+def check_locations_by_device(device_code: str, collected_at: str | None = None):
+    """根据设备信号状态标注异常位置数据；给采集时间时按归属切换依据解析实际设备。"""
+    result = check_device_signal_for_locations(device_code, collected_at)
     if "error" in result:
         raise HTTPException(status_code=404, detail=result["error"])
     return result

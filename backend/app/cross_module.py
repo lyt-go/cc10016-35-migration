@@ -202,24 +202,58 @@ def link_rescue_to_species(rescue_id: int) -> dict[str, Any]:
     }
 
 
-def check_device_signal_for_locations(device_code: str) -> dict[str, Any]:
-    """检查设备信号状态，标注异常位置数据。"""
+def check_device_signal_for_locations(device_code: str, collected_at: str | None = None) -> dict[str, Any]:
+    """检查设备信号状态并标注异常位置数据。
+
+    优先消费设备身份域的「设备归属切换依据」：按上报编号 + 采集日期解析实际设备与
+    部署期，兼容旧编号重用场景；身份域无登记时回退到原有的直接编号匹配逻辑。
+    """
+    from app.identity.ingest import location_ingest
+    from app.identity.registry import device_registry
+
+    basis = device_registry.switch_basis()
+    resolved_device_id, occupancy = (None, None)
+    if collected_at:
+        resolved_device_id, occupancy = device_registry.resolve(device_code, collected_at)
+
     from app.store import store
     device = None
     for row in store.rows("tracking_device"):
         if str(row.get("设备编号", "")) == device_code:
             device = row
             break
-    if not device:
+    if not device and not resolved_device_id:
         return {"error": f"设备 {device_code} 不存在"}
 
-    device_status = str(device.get("status", ""))
-    battery = str(device.get("电池续航", ""))
+    device_status = str(device.get("status", "")) if device else ""
+    battery = str(device.get("电池续航", "")) if device else ""
 
-    locs = [
-        row for row in store.rows("location_record")
-        if str(row.get("设备编号", "")) == device_code
-    ]
+    if resolved_device_id:
+        # 身份域模式：按归属切换依据解析到的实际设备归集定位点（含旧号重用各部署期）。
+        locs = [
+            row for row in store.rows("location_record")
+            if device_registry.canonical_code(
+                str(row.get("设备编号", "")), str(row.get("记录时间", ""))
+            ) == resolved_device_id
+        ]
+        identity_points = [
+            p for p in location_ingest.list_points(device_id=resolved_device_id)
+        ]
+        attribution = {
+            "basis_version": basis["basis_version"],
+            "reported_code": device_code,
+            "collected_at": collected_at,
+            "resolved_device_id": resolved_device_id,
+            "occupancy_id": occupancy.occupancy_id if occupancy else None,
+            "legacy_code": occupancy.legacy_code if occupancy else None,
+            "identity_points": len(identity_points),
+        }
+    else:
+        locs = [
+            row for row in store.rows("location_record")
+            if str(row.get("设备编号", "")) == device_code
+        ]
+        attribution = None
 
     abnormal_count = 0
     for row in locs:
@@ -229,7 +263,7 @@ def check_device_signal_for_locations(device_code: str) -> dict[str, Any]:
             row["pending"] = False
             abnormal_count += 1
 
-    return {
+    result = {
         "device_code": device_code,
         "device_status": device_status,
         "battery": battery,
@@ -237,6 +271,9 @@ def check_device_signal_for_locations(device_code: str) -> dict[str, Any]:
         "marked_abnormal": abnormal_count,
         "signal_issue": device_status in ("已回收", "待部署"),
     }
+    if attribution:
+        result["attribution"] = attribution
+    return result
 
 
 def link_genetic_to_research(sample_id: int) -> dict[str, Any]:
